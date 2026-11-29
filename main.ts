@@ -11,17 +11,26 @@
 // Outside the grader's container, MAKEFUN_BOT_DIR and MAKEFUN_OUTPUT_DIR stand in for /bot and /output:
 //   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// The grader's post_file check enforces a hard 16384-byte limit on POST.json.
+const MAX_POST_BYTES = 16384;
+
 // Validate POST.json before copying: it must parse as JSON and its url must
 // be an x.com or twitter.com /status/<numeric id> address.
 let postUrl: string;
 try {
-  const parsed = JSON.parse(readFileSync(join(BOT_DIR, 'POST.json'), 'utf8'));
+  const postPath = join(BOT_DIR, 'POST.json');
+  const postSize = statSync(postPath).size;
+  if (postSize > MAX_POST_BYTES) {
+    console.error(`POST.json is ${postSize} bytes, exceeding the ${MAX_POST_BYTES}-byte limit`);
+    process.exit(1);
+  }
+  const parsed = JSON.parse(readFileSync(postPath, 'utf8'));
   postUrl = parsed.url;
 } catch (err) {
   console.error(`POST.json is not valid JSON: ${(err as Error).message}`);
@@ -46,5 +55,23 @@ try {
   copyFileSync(join(BOT_DIR, 'POST.json'), join(OUTPUT_DIR, 'POST.json'));
 } catch (err) {
   console.error(`POST.json could not be copied from ${BOT_DIR}: ${(err as Error).message}`);
+  process.exit(1);
+}
+
+// Verify the copy: read the output file back and compare it byte for byte
+// with the source. A mismatch means the gate would read different bytes
+// than the ones validated above, so fail loudly instead of exiting 0.
+try {
+  const sourceBytes = readFileSync(join(BOT_DIR, 'POST.json'));
+  const copiedBytes = readFileSync(join(OUTPUT_DIR, 'POST.json'));
+  if (!sourceBytes.equals(copiedBytes)) {
+    console.error(
+      `POST.json verification failed: copied file (${copiedBytes.length} bytes) does not match source (${sourceBytes.length} bytes)`,
+    );
+    process.exit(1);
+  }
+  console.log(`POST.json verified: copied byte for byte (${copiedBytes.length} bytes) for post ${postUrl}`);
+} catch (err) {
+  console.error(`POST.json could not be verified after copying: ${(err as Error).message}`);
   process.exit(1);
 }
