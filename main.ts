@@ -50,6 +50,15 @@ if (!validUrl) {
   process.exit(1);
 }
 
+// Extract the numeric post id from the validated address so it can be
+// reported alongside the url: it is the stable identifier the house uses
+// to look the post up on X.
+const postId = new URL(postUrl).pathname.match(/\/status\/(\d+)\/?$/)?.[1];
+if (!postId) {
+  console.error(`POST.json url has no numeric post id: ${postUrl}`);
+  process.exit(1);
+}
+
 mkdirSync(OUTPUT_DIR, { recursive: true });
 try {
   copyFileSync(join(BOT_DIR, 'POST.json'), join(OUTPUT_DIR, 'POST.json'));
@@ -70,8 +79,28 @@ try {
     );
     process.exit(1);
   }
-  console.log(`POST.json verified: copied byte for byte (${copiedBytes.length} bytes) for post ${postUrl}`);
+  console.log(
+    `POST.json verified: copied byte for byte (${copiedBytes.length} bytes) for post ${postUrl} (post id ${postId})`,
+  );
 } catch (err) {
   console.error(`POST.json could not be verified after copying: ${(err as Error).message}`);
+  process.exit(1);
+}
+
+// Semantic re-check: re-parse the copied POST.json in the output directory
+// and assert its url matches the validated postUrl exactly. The byte
+// comparison above proves the copy is faithful; this layer proves the
+// gate-facing file, read on its own terms, still names the intended post.
+try {
+  const outputParsed = JSON.parse(readFileSync(join(OUTPUT_DIR, 'POST.json'), 'utf8'));
+  if (outputParsed.url !== postUrl) {
+    console.error(
+      `POST.json semantic verification failed: output url ${outputParsed.url} does not match validated url ${postUrl}`,
+    );
+    process.exit(1);
+  }
+  console.log(`POST.json semantic verification passed: output url matches validated post ${postUrl}`);
+} catch (err) {
+  console.error(`POST.json could not be re-parsed after copying: ${(err as Error).message}`);
   process.exit(1);
 }
